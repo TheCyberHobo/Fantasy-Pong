@@ -1,0 +1,637 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fantasy Pong — Creature Clash</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cinzel+Decorative:wght@700;900&family=MedievalSharp&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #0a0a12;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: 'MedievalSharp', cursive;
+    overflow: hidden;
+    user-select: none;
+  }
+
+  #gameWrapper {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  #scoreboard {
+    display: flex;
+    align-items: center;
+    gap: 40px;
+    font-family: 'Cinzel Decorative', serif;
+    font-size: 28px;
+    color: #e8d5a3;
+    text-shadow: 0 0 20px rgba(232, 213, 163, 0.4);
+    letter-spacing: 2px;
+  }
+
+  .score-section {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .score-section .creature-label {
+    font-size: 14px;
+    opacity: 0.7;
+    text-transform: uppercase;
+    letter-spacing: 3px;
+  }
+
+  .score-num {
+    font-size: 42px;
+    font-weight: 900;
+    min-width: 50px;
+    text-align: center;
+  }
+
+  #score-left { color: #6ef0a8; text-shadow: 0 0 25px rgba(110,240,168,0.5); }
+  #score-right { color: #f07a6e; text-shadow: 0 0 25px rgba(240,122,110,0.5); }
+
+  .divider {
+    font-size: 20px;
+    opacity: 0.3;
+    color: #e8d5a3;
+  }
+
+  canvas {
+    border: 2px solid rgba(232, 213, 163, 0.15);
+    border-radius: 8px;
+    box-shadow:
+      0 0 60px rgba(110, 80, 200, 0.15),
+      inset 0 0 80px rgba(0,0,0,0.3);
+  }
+
+  #controls {
+    display: flex;
+    gap: 50px;
+    font-size: 13px;
+    color: rgba(232, 213, 163, 0.5);
+    letter-spacing: 1px;
+  }
+
+  #controls span { display: flex; align-items: center; gap: 6px; }
+
+  kbd {
+    background: rgba(232, 213, 163, 0.1);
+    border: 1px solid rgba(232, 213, 163, 0.2);
+    border-radius: 4px;
+    padding: 2px 8px;
+    font-family: 'MedievalSharp', cursive;
+    font-size: 12px;
+    color: #e8d5a3;
+  }
+
+  #startOverlay {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    background: rgba(10, 10, 18, 0.85);
+    z-index: 10;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: opacity 0.4s;
+  }
+
+  #startOverlay h1 {
+    font-family: 'Cinzel Decorative', serif;
+    font-size: 36px;
+    color: #e8d5a3;
+    text-shadow: 0 0 30px rgba(232,213,163,0.4);
+    margin-bottom: 8px;
+  }
+
+  #startOverlay p {
+    color: rgba(232,213,163,0.6);
+    font-size: 16px;
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 0.6; }
+    50% { opacity: 1; }
+  }
+
+  #goalFlash {
+    position: absolute;
+    top: 0; left: 0; right: 0; bottom: 0;
+    pointer-events: none;
+    border-radius: 8px;
+    opacity: 0;
+    transition: opacity 0.15s;
+    z-index: 5;
+  }
+</style>
+</head>
+<body>
+
+<div id="gameWrapper">
+  <div id="scoreboard">
+    <div class="score-section">
+      <span class="creature-label">Player 1</span>
+      <span class="score-num" id="score-left">0</span>
+    </div>
+    <span class="divider">⚔</span>
+    <div class="score-section">
+      <span class="score-num" id="score-right">0</span>
+      <span class="creature-label">Player 2</span>
+    </div>
+  </div>
+
+  <div style="position:relative; display:inline-block;">
+    <canvas id="game" width="800" height="500"></canvas>
+    <div id="goalFlash"></div>
+    <div id="startOverlay">
+      <h1>Creature Clash</h1>
+      <p>Click or press any key to begin</p>
+    </div>
+  </div>
+
+  <div id="controls">
+    <span><kbd>↑</kbd> / <kbd>↓</kbd> — Player 1</span>
+    <span>Player 2 — AI Controlled</span>
+    <span><kbd>P</kbd> — Pause</span>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+// --- Game State ---
+let gameStarted = false;
+let paused = false;
+let scores = { left: 0, right: 0 };
+let goalCooldown = 0;
+
+// --- Particles ---
+let particles = [];
+let trailParticles = [];
+
+// --- Ball ---
+const ball = {
+  x: W / 2, y: H / 2,
+  vx: 4.5, vy: 3,
+  r: 10,
+  speed: 5.5,
+  maxSpeed: 12
+};
+
+// --- Paddles (creatures) ---
+const PAD_W = 22, PAD_H = 90;
+const paddles = {
+  left: { x: 30, y: H / 2 - PAD_H / 2, w: PAD_W, h: PAD_H, vy: 0, speed: 6, color: '#6ef0a8', glow: 'rgba(110,240,168,0.35)' },
+  right: { x: W - 30 - PAD_W, y: H / 2 - PAD_H / 2, w: PAD_W, h: PAD_H, vy: 0, speed: 6, color: '#f07a6e', glow: 'rgba(240,122,110,0.35)' }
+};
+
+// --- Input ---
+const keys = {};
+document.addEventListener('keydown', e => {
+  keys[e.key] = true;
+  if (!gameStarted) startGame();
+  if (e.key === 'p' || e.key === 'P') paused = !paused;
+});
+document.addEventListener('keyup', e => keys[e.key] = false);
+document.getElementById('startOverlay').addEventListener('click', startGame);
+
+function startGame() {
+  if (gameStarted) return;
+  gameStarted = true;
+  document.getElementById('startOverlay').style.opacity = '0';
+  setTimeout(() => document.getElementById('startOverlay').style.display = 'none', 400);
+  resetBall();
+  loop();
+}
+
+function resetBall(scorer) {
+  ball.x = W / 2;
+  ball.y = H / 2;
+  const angle = (Math.random() * 0.8 - 0.4);
+  const dir = scorer === 'left' ? 1 : scorer === 'right' ? -1 : (Math.random() > 0.5 ? 1 : -1);
+  ball.vx = dir * ball.speed * Math.cos(angle);
+  ball.vy = ball.speed * Math.sin(angle);
+  goalCooldown = 45;
+}
+
+// --- Particle helpers ---
+function spawnHitParticles(x, y, color) {
+  for (let i = 0; i < 12; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = 1.5 + Math.random() * 4;
+    particles.push({
+      x, y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 1,
+      decay: 0.02 + Math.random() * 0.03,
+      r: 2 + Math.random() * 3,
+      color
+    });
+  }
+}
+
+function spawnGoalParticles(side) {
+  const x = side === 'left' ? 10 : W - 10;
+  const color = side === 'left' ? '#f07a6e' : '#6ef0a8';
+  for (let i = 0; i < 30; i++) {
+    const y = Math.random() * H;
+    particles.push({
+      x, y,
+      vx: (side === 'left' ? 1 : -1) * (2 + Math.random() * 4),
+      vy: (Math.random() - 0.5) * 3,
+      life: 1,
+      decay: 0.015 + Math.random() * 0.015,
+      r: 3 + Math.random() * 5,
+      color
+    });
+  }
+}
+
+// --- Update ---
+function update() {
+  if (paused || goalCooldown > 0) {
+    if (goalCooldown > 0) goalCooldown--;
+    return;
+  }
+
+  // Player 1 movement
+  const lp = paddles.left, rp = paddles.right;
+  lp.vy = 0;
+  if (keys['ArrowUp']) lp.vy = -lp.speed;
+  if (keys['ArrowDown']) lp.vy = lp.speed;
+  lp.y = Math.max(0, Math.min(H - lp.h, lp.y + lp.vy));
+
+  // Player 2 AI
+  const aiTarget = ball.y - rp.h / 2;
+  const aiCenter = rp.y + rp.h / 2;
+  const aiDeadzone = 12; // small margin so AI isn't pixel-perfect
+  const aiSpeed = 4.8; // slightly slower than player for fairness
+  if (ball.vx > 0) {
+    // Ball coming toward AI — track it
+    if (ball.y < aiCenter - aiDeadzone) rp.vy = -aiSpeed;
+    else if (ball.y > aiCenter + aiDeadzone) rp.vy = aiSpeed;
+    else rp.vy = 0;
+  } else {
+    // Ball going away — drift toward center
+    const center = H / 2;
+    if (aiCenter < center - 30) rp.vy = aiSpeed * 0.4;
+    else if (aiCenter > center + 30) rp.vy = -aiSpeed * 0.4;
+    else rp.vy = 0;
+  }
+  rp.y = Math.max(0, Math.min(H - rp.h, rp.y + rp.vy));
+
+  // Ball movement
+  ball.x += ball.vx;
+  ball.y += ball.vy;
+
+  // Wall bounce
+  if (ball.y - ball.r <= 0) { ball.y = ball.r; ball.vy = Math.abs(ball.vy); }
+  if (ball.y + ball.r >= H) { ball.y = H - ball.r; ball.vy = -Math.abs(ball.vy); }
+
+  // Trail
+  trailParticles.push({ x: ball.x, y: ball.y, life: 1, decay: 0.06 });
+
+  // Paddle collision
+  [lp, rp].forEach((p, i) => {
+    const isLeft = i === 0;
+    if (
+      ball.x - ball.r < p.x + p.w &&
+      ball.x + ball.r > p.x &&
+      ball.y - ball.r < p.y + p.h &&
+      ball.y + ball.r > p.y
+    ) {
+      // Where on paddle did it hit? -1 to 1
+      const hitPos = ((ball.y - p.y) / p.h) * 2 - 1;
+      const angle = hitPos * (Math.PI / 3.5);
+      const currentSpeed = Math.min(Math.sqrt(ball.vx ** 2 + ball.vy ** 2) * 1.04, ball.maxSpeed);
+
+      ball.vx = (isLeft ? 1 : -1) * currentSpeed * Math.cos(angle);
+      ball.vy = currentSpeed * Math.sin(angle);
+      ball.x = isLeft ? p.x + p.w + ball.r : p.x - ball.r;
+
+      spawnHitParticles(isLeft ? p.x + p.w : p.x, ball.y, p.color);
+    }
+  });
+
+  // Scoring
+  if (ball.x + ball.r < 0) {
+    scores.right++;
+    document.getElementById('score-right').textContent = scores.right;
+    flashGoal('right');
+    spawnGoalParticles('left');
+    resetBall('right');
+  }
+  if (ball.x - ball.r > W) {
+    scores.left++;
+    document.getElementById('score-left').textContent = scores.left;
+    flashGoal('left');
+    spawnGoalParticles('right');
+    resetBall('left');
+  }
+
+  // Update particles
+  particles = particles.filter(p => {
+    p.x += p.vx; p.y += p.vy;
+    p.life -= p.decay;
+    p.vx *= 0.97; p.vy *= 0.97;
+    return p.life > 0;
+  });
+  trailParticles = trailParticles.filter(p => { p.life -= p.decay; return p.life > 0; });
+}
+
+function flashGoal(side) {
+  const el = document.getElementById('goalFlash');
+  el.style.background = side === 'left'
+    ? 'radial-gradient(ellipse at 30% 50%, rgba(110,240,168,0.25), transparent 70%)'
+    : 'radial-gradient(ellipse at 70% 50%, rgba(240,122,110,0.25), transparent 70%)';
+  el.style.opacity = '1';
+  setTimeout(() => el.style.opacity = '0', 350);
+}
+
+// --- Draw ---
+function drawCreature(p, isLeft, time) {
+  const cx = p.x + p.w / 2;
+  const cy = p.y + p.h / 2;
+
+  // Glow
+  const grad = ctx.createRadialGradient(cx, cy, 5, cx, cy, 60);
+  grad.addColorStop(0, p.glow);
+  grad.addColorStop(1, 'transparent');
+  ctx.fillStyle = grad;
+  ctx.fillRect(cx - 60, cy - 60, 120, 120);
+
+  // Body
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Slight idle bob
+  const bob = Math.sin(time * 3) * 2;
+
+  if (isLeft) {
+    // Dragon
+    // Body
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.ellipse(0, bob, p.w / 2 + 3, p.h / 2 - 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Scales pattern
+    ctx.fillStyle = 'rgba(0,80,40,0.3)';
+    for (let i = -3; i <= 3; i++) {
+      ctx.beginPath();
+      ctx.arc(-2, bob + i * 11, 6, 0, Math.PI, true);
+      ctx.fill();
+    }
+
+    // Eyes
+    ctx.fillStyle = '#ffe066';
+    ctx.shadowColor = '#ffe066';
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.ellipse(6, bob - 18, 4, 5, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1a2e';
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.ellipse(7, bob - 18, 1.5, 4, 0.15, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Wings
+    const wingFlap = Math.sin(time * 5) * 8;
+    ctx.strokeStyle = 'rgba(110,240,168,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-8, bob - 15);
+    ctx.quadraticCurveTo(-30, bob - 35 + wingFlap, -20, bob - 5);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-8, bob + 5);
+    ctx.quadraticCurveTo(-28, bob + 25 - wingFlap, -18, bob + 15);
+    ctx.stroke();
+
+    // Horns
+    ctx.strokeStyle = '#e8d5a3';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(3, bob - p.h / 2 + 7);
+    ctx.lineTo(10, bob - p.h / 2 - 8);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-3, bob - p.h / 2 + 10);
+    ctx.lineTo(-8, bob - p.h / 2 - 5);
+    ctx.stroke();
+
+    // Tail
+    const tailWag = Math.sin(time * 4) * 6;
+    ctx.strokeStyle = p.color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-4, bob + p.h / 2 - 8);
+    ctx.quadraticCurveTo(-15, bob + p.h / 2 + 10 + tailWag, -5, bob + p.h / 2 + 18);
+    ctx.stroke();
+
+  } else {
+    // Phoenix
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 15;
+    ctx.beginPath();
+    ctx.ellipse(0, bob, p.w / 2 + 2, p.h / 2 - 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    // Feather pattern
+    ctx.fillStyle = 'rgba(200,50,20,0.3)';
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.ellipse(2, bob + i * 14, 8, 5, 0.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Eyes
+    ctx.fillStyle = '#ffe066';
+    ctx.shadowColor = '#ffe066';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.arc(-6, bob - 18, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1a2e';
+    ctx.shadowBlur = 0;
+    ctx.beginPath();
+    ctx.arc(-6, bob - 18, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crest / flame plume
+    const flame = Math.sin(time * 6) * 5;
+    ctx.strokeStyle = '#ffb347';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, bob - p.h / 2 + 10);
+    ctx.quadraticCurveTo(8, bob - p.h / 2 - 12 + flame, -2, bob - p.h / 2 - 18);
+    ctx.stroke();
+    ctx.strokeStyle = '#f07a6e';
+    ctx.beginPath();
+    ctx.moveTo(-4, bob - p.h / 2 + 12);
+    ctx.quadraticCurveTo(-12, bob - p.h / 2 - 8 - flame, -6, bob - p.h / 2 - 14);
+    ctx.stroke();
+
+    // Wings
+    const wingFlap = Math.sin(time * 5) * 10;
+    ctx.fillStyle = 'rgba(240,122,110,0.25)';
+    ctx.beginPath();
+    ctx.moveTo(8, bob - 10);
+    ctx.quadraticCurveTo(35, bob - 30 + wingFlap, 25, bob);
+    ctx.quadraticCurveTo(30, bob + 10, 8, bob + 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,179,71,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Tail feathers
+    const tailWag = Math.sin(time * 3.5) * 8;
+    ctx.strokeStyle = '#ffb347';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(4, bob + p.h / 2 - 10);
+    ctx.quadraticCurveTo(20, bob + p.h / 2 + 8 + tailWag, 8, bob + p.h / 2 + 22);
+    ctx.stroke();
+    ctx.strokeStyle = '#f07a6e';
+    ctx.beginPath();
+    ctx.moveTo(0, bob + p.h / 2 - 8);
+    ctx.quadraticCurveTo(12, bob + p.h / 2 + 12 - tailWag, 2, bob + p.h / 2 + 25);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+function draw(time) {
+  // Background
+  const bgGrad = ctx.createLinearGradient(0, 0, W, H);
+  bgGrad.addColorStop(0, '#0d0f1a');
+  bgGrad.addColorStop(0.5, '#121428');
+  bgGrad.addColorStop(1, '#0d0f1a');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Starfield (static)
+  ctx.fillStyle = 'rgba(232,213,163,0.12)';
+  for (let i = 0; i < 40; i++) {
+    const sx = ((i * 137.5 + 50) % W);
+    const sy = ((i * 89.3 + 30) % H);
+    const sr = 0.5 + (i % 3) * 0.5;
+    ctx.beginPath();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Center line
+  ctx.setLineDash([6, 10]);
+  ctx.strokeStyle = 'rgba(232,213,163,0.1)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(W / 2, 0);
+  ctx.lineTo(W / 2, H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Center rune circle
+  ctx.strokeStyle = 'rgba(232,213,163,0.06)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, 50, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(W / 2, H / 2, 48, time * 0.3, time * 0.3 + Math.PI * 1.5);
+  ctx.stroke();
+
+  // Trail particles
+  trailParticles.forEach(p => {
+    ctx.fillStyle = `rgba(220,200,160,${p.life * 0.25})`;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4 * p.life, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Particles
+  particles.forEach(p => {
+    ctx.fillStyle = p.color.replace(')', `,${p.life})`).replace('rgb', 'rgba');
+    // Simple fallback for hex colors
+    ctx.globalAlpha = p.life;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r * p.life, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+
+  // Creatures
+  drawCreature(paddles.left, true, time);
+  drawCreature(paddles.right, false, time);
+
+  // Ball
+  const ballGlow = ctx.createRadialGradient(ball.x, ball.y, 0, ball.x, ball.y, ball.r * 3);
+  ballGlow.addColorStop(0, 'rgba(232,213,163,0.4)');
+  ballGlow.addColorStop(1, 'transparent');
+  ctx.fillStyle = ballGlow;
+  ctx.fillRect(ball.x - ball.r * 3, ball.y - ball.r * 3, ball.r * 6, ball.r * 6);
+
+  ctx.fillStyle = '#e8d5a3';
+  ctx.shadowColor = '#e8d5a3';
+  ctx.shadowBlur = 18;
+  ctx.beginPath();
+  ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Inner glow on ball
+  ctx.fillStyle = '#fff8e7';
+  ctx.beginPath();
+  ctx.arc(ball.x - 2, ball.y - 2, ball.r * 0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+
+  // Paused overlay
+  if (paused) {
+    ctx.fillStyle = 'rgba(10,10,18,0.6)';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#e8d5a3';
+    ctx.font = '28px "Cinzel Decorative", serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('⏸ Paused', W / 2, H / 2);
+    ctx.textAlign = 'start';
+  }
+}
+
+let startTime = null;
+function loop(ts) {
+  if (!startTime) startTime = ts;
+  const time = (ts - startTime) / 1000;
+
+  update();
+  draw(time);
+  requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
